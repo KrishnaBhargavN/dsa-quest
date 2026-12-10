@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"dsaquest/internal/api"
@@ -20,6 +21,8 @@ import (
 
 //go:embed all:web/dist
 var webDist embed.FS
+
+const minMCPToken = 32
 
 func main() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
@@ -50,9 +53,20 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
+	app := api.New(st, password, static)
+	// The token is the only thing protecting /mcp, so a guessable one is refused.
+	switch token := strings.TrimSpace(os.Getenv("MCP_TOKEN")); {
+	case token == "":
+		log.Print("MCP_TOKEN is not set; the MCP server is off")
+	case len(token) < minMCPToken:
+		log.Printf("warning: MCP_TOKEN is shorter than %d characters, so the MCP server is off; make one with: openssl rand -hex 32", minMCPToken)
+	default:
+		app.SetMCPToken(token)
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           api.New(st, password, static).Handler(),
+		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("DSA Quest listening on :%s", port)

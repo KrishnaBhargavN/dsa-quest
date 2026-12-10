@@ -21,7 +21,11 @@ type Server struct {
 	password string
 	static   fs.FS
 	now      func() time.Time
+	mcpToken string // empty turns the MCP server off
 }
+
+// requestTimeout leaves room for a sleeping database to wake up.
+const requestTimeout = 25 * time.Second
 
 func New(st *store.Store, password string, static fs.FS) *Server {
 	return &Server{store: st, password: password, static: static, now: time.Now}
@@ -59,6 +63,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/problems/{id}", s.authed(s.removeProblem))
 	api.HandleFunc("POST /api/problems/{id}/before", s.authed(s.doneBefore(true)))
 	api.HandleFunc("DELETE /api/problems/{id}/before", s.authed(s.doneBefore(false)))
+	api.HandleFunc("PUT /api/problems/{id}/note", s.authed(s.setProblemNote))
+	api.HandleFunc("PUT /api/attempts/{id}/note", s.authed(s.setAttemptNote))
 	api.HandleFunc("GET /api/revisions", s.authed(s.revisions))
 	api.HandleFunc("POST /api/revisions", s.authed(s.scheduleRevision))
 	api.HandleFunc("PUT /api/revisions/{id}", s.authed(s.moveRevision))
@@ -72,6 +78,9 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.guard(api))
+	mcp := s.mcpHandler()
+	root.Handle("/mcp", mcp)
+	root.Handle("/mcp/{$}", mcp)
 	root.HandleFunc("/", s.serveStatic)
 	return root
 }
@@ -90,19 +99,27 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.store == nil {
-			writeErr(w, http.StatusServiceUnavailable, "DATABASE_URL is not set on the server")
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
-		if err := s.store.Ensure(ctx); err != nil {
-			log.Printf("database setup failed: %v", err)
-			writeErr(w, http.StatusServiceUnavailable, "database is not reachable yet, try again in a few seconds")
-			return
+		if s.ready(ctx, w) {
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
+}
+
+// ready sets up the database if needed. When it can't, it answers the request
+// with an error and returns false.
+func (s *Server) ready(ctx context.Context, w http.ResponseWriter) bool {
+	if s.store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "DATABASE_URL is not set on the server")
+		return false
+	}
+	if err := s.store.Ensure(ctx); err != nil {
+		log.Printf("database setup failed: %v", err)
+		writeErr(w, http.StatusServiceUnavailable, "database is not reachable yet, try again in a few seconds")
+		return false
+	}
+	return true
 }
 
 func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
@@ -128,9 +145,10 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func readJSON(r *http.Request, v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10))
-	return dec.Decode(v)
+func readJSON(r *http.Request, v any) error { return readJSONUpTo(r, v, 16<<10) }
+
+func readJSONUpTo(r *http.Request, v any, limit int64) error {
+	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, limit)).Decode(v)
 }
 
 func pathID(r *http.Request) (int64, bool) {
@@ -142,7 +160,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, store.ErrBadInput):
+	case errors.Is(err, store.ErrBadInput), errors.Is(err, store.ErrNoteTooLong), errors.Is(err, store.ErrNoNoteTarget):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrTimerRunning), errors.Is(err, store.ErrFinished),
 		errors.Is(err, store.ErrNotEnough), errors.Is(err, store.ErrLocked),
@@ -438,6 +456,11 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if strings.HasPrefix(name, ".well-known/") {
+		// MCP clients look here for sign-in details; the app's page would confuse them.
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
 	if name == "" {
 		name = "index.html"
 	}

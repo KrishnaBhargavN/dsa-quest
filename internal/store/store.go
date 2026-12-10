@@ -165,10 +165,18 @@ type Attempt struct {
 	Outcome    string     `json:"outcome"`
 	Minutes    *float64   `json:"minutes"`
 	Points     int        `json:"points"`
-	urlKey     string
+	// MyNote is his own note on the problem, shared by every attempt at it.
+	MyNote string `json:"myNote"`
+	// CanNote is false when the attempt has no link, so a note has nothing to attach to.
+	CanNote bool `json:"canNote"`
+	urlKey  string
 }
 
 type Result struct {
+	AttemptID int64 `json:"attemptId"`
+	// The problem's note as it is now, so it can be added to right away.
+	MyNote  string       `json:"myNote"`
+	CanNote bool         `json:"canNote"`
 	Awards  []game.Award `json:"awards"`
 	Earned  int          `json:"earned"`
 	Balance int          `json:"balance"`
@@ -368,19 +376,34 @@ func milestones(ctx context.Context, q queryer, goodWeeks int) ([]Milestone, err
 
 const attemptCols = `a.id, a.kind, COALESCE(a.url, ''), COALESCE(a.title, ''), COALESCE(a.difficulty, ''),
 	a.started_at, a.ended_at, COALESCE(a.outcome, ''),
-	COALESCE((SELECT SUM(l.delta) FROM ledger l WHERE l.attempt_id = a.id), 0), COALESCE(a.url_key, '')`
+	COALESCE((SELECT SUM(l.delta) FROM ledger l WHERE l.attempt_id = a.id), 0), COALESCE(a.url_key, ''),
+	COALESCE((SELECT n.body FROM problem_notes n WHERE n.url_key = a.url_key), '')`
 
 func scanAttempt(sc interface{ Scan(...any) error }) (*Attempt, error) {
 	var a Attempt
 	if err := sc.Scan(&a.ID, &a.Kind, &a.URL, &a.Title, &a.Difficulty,
-		&a.StartedAt, &a.EndedAt, &a.Outcome, &a.Points, &a.urlKey); err != nil {
+		&a.StartedAt, &a.EndedAt, &a.Outcome, &a.Points, &a.urlKey, &a.MyNote); err != nil {
 		return nil, err
 	}
+	a.CanNote = a.urlKey != ""
 	if a.EndedAt != nil && a.Kind == "problem" {
 		m := a.EndedAt.Sub(a.StartedAt).Minutes()
 		a.Minutes = &m
 	}
 	return &a, nil
+}
+
+func scanAttempts(rows *sql.Rows) ([]*Attempt, error) {
+	defer rows.Close()
+	out := []*Attempt{}
+	for rows.Next() {
+		a, err := scanAttempt(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func runningAttempt(ctx context.Context, q queryer) (*Attempt, error) {
@@ -399,17 +422,8 @@ func (s *Store) History(ctx context.Context) ([]*Attempt, []Redemption, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	attempts := []*Attempt{}
-	for rows.Next() {
-		a, err := scanAttempt(rows)
-		if err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		attempts = append(attempts, a)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	attempts, err := scanAttempts(rows)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -538,13 +552,18 @@ func finishResult(ctx context.Context, tx *sql.Tx, attemptID int64, awards []gam
 	if bonus != nil {
 		awards = append(awards, *bonus)
 	}
-	r := &Result{Awards: awards}
+	r := &Result{AttemptID: attemptID, Awards: awards}
 	for _, a := range awards {
 		r.Earned += a.Points
 	}
 	if r.Balance, err = balance(ctx, tx); err != nil {
 		return nil, err
 	}
+	a, err := scanAttempt(tx.QueryRowContext(ctx, `SELECT `+attemptCols+` FROM attempts a WHERE a.id = $1`, attemptID))
+	if err != nil {
+		return nil, err
+	}
+	r.MyNote, r.CanNote = a.MyNote, a.CanNote
 	return r, nil
 }
 

@@ -3,7 +3,9 @@ import {
   api,
   type Difficulty, type Problem, type ProblemInput, type ProblemList, type Revision, type StartBody, type Status,
 } from './api'
-import { LessonLink, TheoryIndex } from './lessons'
+import { LessonLink } from './lessons'
+import { hasDraft, HiddenNote, NoteEditor } from './notes'
+import { Link } from './router'
 import { addDays, cap, DifficultyPicker, errText, fmtDay, isoDay, localToday, parseDay, type Toast } from './ui'
 
 type ToastFn = (t: Toast) => void
@@ -74,7 +76,7 @@ export function ProblemBody({ p }: { p: Problem }) {
   )
 }
 
-// ---------------------------------------------------------------- solve tab
+// ---------------------------------------------------------------- solve page
 
 export function DueRevisions({ revs, busy, onStart }: { revs: Revision[]; busy: boolean; onStart: (b: StartBody) => void }) {
   const today = localToday()
@@ -126,7 +128,7 @@ export function NextUp({ next, busy, onStart, refresh, toast }: {
       <section className="card stack">
         <p className="eyebrow">Next up</p>
         <h2 className="problem-title">The whole list is done</h2>
-        <p className="muted">Work through your redo list, or add your own problems in the List tab.</p>
+        <p className="muted">Work through your redo list, or add your own problems on the List page.</p>
       </section>
     )
   }
@@ -142,6 +144,7 @@ export function NextUp({ next, busy, onStart, refresh, toast }: {
       )}
       <ProblemHead p={p} />
       <ProblemBody p={p} />
+      <HiddenNote key={p.id} note={p.myNote} />
       <div className="actions">
         <button className="btn primary" disabled={busy} onClick={() => onStart({ problemId: p.id })}>Start timer</button>
         <div className="btn-row">
@@ -225,7 +228,7 @@ export function RevisePrompt({ target, done, toast, inline }: {
     <section className={inline ? 'stack panel' : 'card stack'} aria-label="Schedule a revision">
       <h2 className="section-title">Revise this later?</h2>
       <p className="muted small">
-        {inline ? '' : `${target.title}. `}It shows up in the calendar and at the top of the Solve tab on that day.
+        {inline ? '' : `${target.title}. `}It shows up in the calendar and at the top of the Solve page on that day.
       </p>
       <div className="btn-row">
         {[[3, 'In 3 days'], [7, 'In a week'], [14, 'In 2 weeks']].map(([d, label]) => (
@@ -244,9 +247,9 @@ export function RevisePrompt({ target, done, toast, inline }: {
   )
 }
 
-// ---------------------------------------------------------------- list tab
+// ---------------------------------------------------------------- list page
 
-export function ListScreen({ startProblem, toast }: { startProblem: (b: StartBody) => Promise<void>; toast: ToastFn }) {
+export function ListPage({ startProblem, toast }: { startProblem: (b: StartBody) => Promise<void>; toast: ToastFn }) {
   const [list, setList] = useState<ProblemList | null>(null)
   const [version, setVersion] = useState(0)
   const [adding, setAdding] = useState(false)
@@ -270,10 +273,6 @@ export function ListScreen({ startProblem, toast }: { startProblem: (b: StartBod
 
   return (
     <div className="stack-lg">
-      <TheoryIndex />
-
-      <Calendar version={version} startProblem={startProblem} changed={changed} toast={toast} />
-
       <section className="stack" aria-label="Progress">
         <div className="shop-head">
           <h2 className="section-title">Problem list</h2>
@@ -358,7 +357,7 @@ function ProblemRows({ problems, ...rest }: { problems: Problem[] } & RowProps) 
 }
 
 function ProblemRow({ p, nextId, startProblem, changed, toast }: { p: Problem } & RowProps) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(() => hasDraft({ problemId: p.id }))
   const [mode, setMode] = useState<'view' | 'edit' | 'revise'>('view')
   const [busy, setBusy] = useState(false)
   const m = MARKS[p.status]
@@ -382,6 +381,7 @@ function ProblemRow({ p, nextId, startProblem, changed, toast }: { p: Problem } 
           {p.title}
           {p.id === nextId && <span className="tag">Next</span>}
           {p.revisionDue && <span className="tag soft">Revise {fmtDay(p.revisionDue)}</span>}
+          {p.myNote && <span className="tag soft">Note</span>}
         </span>
         <span className={`diff ${p.difficulty}`}>{cap(p.difficulty)}</span>
       </button>
@@ -396,6 +396,7 @@ function ProblemRow({ p, nextId, startProblem, changed, toast }: { p: Problem } 
         <div className="prow-body stack">
           {p.url && <a className="small" href={p.url} target="_blank" rel="noreferrer">Open the problem</a>}
           <ProblemBody p={p} />
+          <NoteEditor target={{ problemId: p.id }} note={p.myNote} toast={toast} saved={changed} />
           <div className="btn-row">
             <button className="btn small primary" disabled={busy} onClick={() => act(() => startProblem({ problemId: p.id }))}>Start timer</button>
             {(p.status === 'todo' || p.status === 'before') && (
@@ -498,12 +499,9 @@ function ProblemEditor({ existing, done, toast }: { existing?: Problem; done: (s
 
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 
-function Calendar({ version, startProblem, changed, toast }: {
-  version: number
-  startProblem: (b: StartBody) => Promise<void>
-  changed: () => void
-  toast: ToastFn
-}) {
+export function CalendarPage({ startProblem, toast }: { startProblem: (b: StartBody) => Promise<void>; toast: ToastFn }) {
+  const [version, setVersion] = useState(0)
+  const changed = () => setVersion(v => v + 1)
   const [month, setMonth] = useState(() => localToday().slice(0, 7)) // YYYY-MM
   const [data, setData] = useState<{ today: string; revisions: Revision[] } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -570,7 +568,7 @@ function Calendar({ version, startProblem, changed, toast }: {
         <div className="stack-sm">
           <p className="small"><strong>{fmtDay(selected)}</strong></p>
           {dayRevs.length === 0
-            ? <p className="muted small">Nothing to revise. Schedule one from a problem in the list below, or after you finish one.</p>
+            ? <p className="muted small">Nothing to revise. Schedule one from a problem on the <Link to="/list">list</Link>, or after you finish one.</p>
             : <ul className="rows">{dayRevs.map(r => <RevisionRow key={r.id} r={r} startProblem={startProblem} changed={changed} toast={toast} />)}</ul>}
         </div>
       )}

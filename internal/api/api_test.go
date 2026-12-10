@@ -23,6 +23,8 @@ import (
 	"dsaquest/internal/store"
 )
 
+const testMCPToken = "test-token-0123456789abcdef0123456789"
+
 type client struct {
 	t    *testing.T
 	base string
@@ -64,7 +66,7 @@ func setup(t *testing.T) (*client, *time.Time, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(`DROP TABLE IF EXISTS revisions, problems, ledger, milestones, rewards, attempts, settings CASCADE`); err != nil {
+	if _, err := raw.Exec(`DROP TABLE IF EXISTS problem_notes, revisions, problems, ledger, milestones, rewards, attempts, settings CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	raw.Close()
@@ -81,6 +83,7 @@ func setup(t *testing.T) (*client, *time.Time, *httptest.Server) {
 	srv := New(st, "hunter2", static)
 	now := time.Date(2026, 10, 19, 20, 0, 0, 0, game.IST) // Monday 8 PM IST
 	srv.SetClock(func() time.Time { return now })
+	srv.SetMCPToken(testMCPToken)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)
@@ -156,6 +159,8 @@ func TestStaticFiles(t *testing.T) {
 	for path, wantCache := range map[string]string{
 		"/":                "no-cache",
 		"/shop":            "no-cache", // app route falls back to index.html
+		"/calendar":        "no-cache",
+		"/theory/graphs":   "no-cache",
 		"/assets/app-1.js": "public, max-age=31536000, immutable",
 	} {
 		res, err := http.Get(ts.URL + path)
@@ -167,10 +172,16 @@ func TestStaticFiles(t *testing.T) {
 			t.Errorf("GET %s = %d, Cache-Control %q", path, res.StatusCode, res.Header.Get("Cache-Control"))
 		}
 	}
-	res, _ := http.Get(ts.URL + "/api/nope")
-	res.Body.Close()
-	if res.StatusCode != 404 {
-		t.Errorf("unknown api path = %d, want 404", res.StatusCode)
+	// The app's page must not answer for these either.
+	for _, path := range []string{"/api/nope", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
+		res, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 404 {
+			t.Errorf("GET %s = %d, want 404", path, res.StatusCode)
+		}
 	}
 }
 

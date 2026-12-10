@@ -98,3 +98,14 @@ CREATE TABLE IF NOT EXISTS revisions (
   done_at     TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS revisions_due_idx ON revisions (due) WHERE done_at IS NULL;
+
+-- One note per problem, whatever the number of attempts. Keyed by url_key like
+-- attempts and revisions, so the seed never touches it and problems that
+-- aren't on the list can have one too.
+CREATE TABLE IF NOT EXISTS problem_notes (
+  url_key     TEXT PRIMARY KEY,
+  title       TEXT NOT NULL DEFAULT '',
+  url         TEXT NOT NULL DEFAULT '',
+  body        TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

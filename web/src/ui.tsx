@@ -1,6 +1,10 @@
-import { reasonLabel, type Difficulty, type Result } from './api'
+import { useEffect, useState } from 'react'
+import { reasonLabel, type Difficulty, type Result, type Summary } from './api'
 
 export type Toast = { title: string; lines?: string[] } | null
+
+/** What every page that shows points needs. */
+export type PageProps = { s: Summary; refresh: () => Promise<void>; toast: (t: Toast) => void }
 
 export const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard']
 
@@ -29,6 +33,23 @@ export function DifficultyPicker({ value, onChange }: { value: Difficulty; onCha
       ))}
     </div>
   )
+}
+
+/** Time since a timer started, ticking. */
+export function Elapsed({ since, big }: { since: string; big?: boolean }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  const secs = Math.max(0, Math.floor((now - new Date(since).getTime()) / 1000))
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  const sec = secs % 60
+  const text = h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+  return <span className={big ? 'clock big' : 'clock'} aria-label={`${m} minutes elapsed`}>{text}</span>
 }
 
 // ---------- calendar dates ----------

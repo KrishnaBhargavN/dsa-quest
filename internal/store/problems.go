@@ -51,7 +51,9 @@ type Problem struct {
 	LessonID string `json:"lessonId"`
 	// FirstOfTopic is true when no problem with this topic is finished yet.
 	FirstOfTopic bool `json:"firstOfTopic"`
-	urlKey       string
+	// MyNote is what he wrote about it. Note, above, is the list's own remark.
+	MyNote string `json:"myNote"`
+	urlKey string
 }
 
 type ProblemList struct {
@@ -246,9 +248,15 @@ func loadProblems(ctx context.Context, q queryer) (*ProblemList, error) {
 		return nil, err
 	}
 
+	notes, err := notesByKey(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
 	topicStarted := map[string]bool{}
 	for i := range list.Problems {
 		p := &list.Problems[i]
+		p.MyNote = notes[p.urlKey]
 		st := stats[p.urlKey]
 		switch {
 		case st != nil && st.solved:
@@ -460,6 +468,10 @@ func (s *Store) UpdateProblem(ctx context.Context, id string, in ProblemInput) e
 		return ErrBadInput
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
+		old, err := lookupProblem(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE problems SET topic = $1, title = $2, url = $3, url_key = $4, difficulty = $5, description = $6, hints = $7
 			WHERE id = $8 AND custom AND active`,
@@ -473,7 +485,7 @@ func (s *Store) UpdateProblem(ctx context.Context, id string, in ProblemInput) e
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return moveNote(ctx, tx, old.urlKey, keyFor(id, in.URL), in.Title, in.URL)
 	})
 }
 

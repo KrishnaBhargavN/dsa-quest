@@ -12,10 +12,14 @@ export interface Attempt {
   outcome: Outcome | ''
   minutes: number | null
   points: number
+  /** His note on the problem, shared by every attempt at it. */
+  myNote: string
+  /** False when the attempt has no link, so there is no problem to attach a note to. */
+  canNote: boolean
 }
 
 export interface Award { reason: string; points: number }
-export interface Result { awards: Award[]; earned: number; balance: number }
+export interface Result { attemptId: number; myNote: string; canNote: boolean; awards: Award[]; earned: number; balance: number }
 
 export interface Reward { id: number; name: string; cost: number | null; mysteryWeight: number }
 export interface SpendResult { reward: Reward; spent: number; balance: number }
@@ -62,7 +66,14 @@ export interface Problem {
   revisionDue: string | null
   lessonId: string
   firstOfTopic: boolean
+  /** What he wrote about it; `note` above is the list's own remark. */
+  myNote: string
 }
+
+/** Which problem a note is for: a list problem, or whatever an attempt was on. */
+export type NoteTarget = { problemId: string } | { attemptId: number }
+/** Longest note, as on the server. */
+export const MAX_NOTE = 10_000
 
 export interface LessonMeta { id: string; title: string; group: string; order: number; topics: string[]; minutes: number; summary: string }
 export interface Lesson extends LessonMeta { body: string }
@@ -105,7 +116,7 @@ export interface Redemption { at: string; name: string; spent: number; reason: s
 export interface WeekStat { weekStart: string; solved: number; medianMinutes: number | null }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data?: { current?: string }) {
     super(message)
   }
 }
@@ -128,7 +139,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     const msg = (data as { error?: string } | null)?.error ?? `Request failed (${res.status})`
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, (data as { current?: string } | null) ?? undefined)
   }
   return data as T
 }
@@ -158,6 +169,9 @@ export const api = {
   updateProblem: (id: string, p: ProblemInput) => call<{ ok: boolean }>('PUT', `/api/problems/${id}`, p),
   removeProblem: (id: string) => call<{ ok: boolean }>('DELETE', `/api/problems/${id}`),
   doneBefore: (id: string, on: boolean) => call<{ ok: boolean }>(on ? 'POST' : 'DELETE', `/api/problems/${id}/before`),
+  /** base is the text the edit started from; the server refuses (409) if the note has changed since. */
+  setNote: (t: NoteTarget, body: string, base: string) =>
+    call<{ ok: boolean }>('PUT', 'problemId' in t ? `/api/problems/${t.problemId}/note` : `/api/attempts/${t.attemptId}/note`, { body, base }),
   revisions: (from: string, to: string) =>
     call<{ today: string; revisions: Revision[] }>('GET', `/api/revisions?from=${from}&to=${to}`),
   scheduleRevision: (r: RevisionInput) => call<Revision>('POST', '/api/revisions', r),

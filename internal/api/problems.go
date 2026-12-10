@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -163,4 +164,40 @@ func (s *Server) lesson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, l)
+}
+
+func (s *Server) setProblemNote(w http.ResponseWriter, r *http.Request) {
+	s.setNote(w, r, store.NoteTarget{ProblemID: r.PathValue("id")})
+}
+
+func (s *Server) setAttemptNote(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	s.setNote(w, r, store.NoteTarget{AttemptID: id})
+}
+
+func (s *Server) setNote(w http.ResponseWriter, r *http.Request, t store.NoteTarget) {
+	var b struct {
+		Body string  `json:"body"`
+		Base *string `json:"base"` // the text the edit started from
+	}
+	// Room for two of the longest allowed notes with every character escaped.
+	if err := readJSONUpTo(r, &b, 2*12*store.MaxNoteChars+1024); err != nil {
+		writeErr(w, http.StatusBadRequest, "that note is too long or unreadable")
+		return
+	}
+	err := s.store.SetNote(r.Context(), t, b.Body, b.Base, s.now())
+	var changed store.NoteChangedError
+	if errors.As(err, &changed) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": changed.Error(), "current": changed.Current})
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

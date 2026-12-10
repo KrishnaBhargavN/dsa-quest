@@ -398,6 +398,8 @@ h1, h2, p { margin: 0; }
   z-index: 10;
 }
 .tab {
+  text-align: center;
+  text-decoration: none;
   border: none;
   background: none;
   padding: 16px 2px 18px;
@@ -466,7 +468,7 @@ h1, h2, p { margin: 0; }
 .date-pick .btn.small { min-height: 48px; }
 
 .picks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.picks button {
+.picks button, .picks a {
   width: 100%;
   display: grid;
   gap: 2px;
@@ -597,6 +599,7 @@ h1, h2, p { margin: 0; }
 /* ---------- theory lessons ---------- */
 
 .lesson-link {
+  text-decoration: none;
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -678,3 +681,48 @@ h1, h2, p { margin: 0; }
 .md-table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 .md-table th, .md-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .md-table th { font-weight: 700; color: var(--muted); }
+
+/* ---------- pages ---------- */
+
+.wordmark, .running, .upnext, .picks a, a.btn { text-decoration: none; }
+a.btn { display: grid; place-items: center; }
+
+/* Links between the pages under the List tab. */
+.subnav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  margin-bottom: 24px;
+  padding: 3px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.subnav a {
+  padding: 10px 6px;
+  border-radius: 7px;
+  text-align: center;
+  text-decoration: none;
+  font-weight: 600;
+}
+.subnav a.on { background: var(--board-dark); color: var(--on-dark); }
+
+/* ---------- my notes ---------- */
+
+.my-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+/* Grows with the text; browsers without field-sizing keep the fixed rows. */
+.note-box {
+  field-sizing: content;
+  width: 100%;
+  min-block-size: 6lh;
+  max-block-size: 24lh;
+  resize: vertical;
+}
+.row-note { grid-column: 1 / -1; }

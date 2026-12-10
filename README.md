@@ -38,9 +38,28 @@ A day runs 4 AM to 4 AM IST. Big rewards unlock at 3 and 6 good weeks, counted i
 
 ## Problem list and revisions
 
-The Solve tab shows **Next up**: the first unfinished problem of a 151-problem plan (Oct 26 – Dec 20), with a description, two hints and a link. The list lives in `internal/store/problems.json` and is re-applied on every cold start: edit the file to fix wording or add problems, and progress is kept because it's stored in attempts, not in the list. A problem counts as done once any attempt on its link finishes (links are matched however they were copied), or when marked "Done before" (no points). Getting stuck moves it to the redo list, as does a medium that took over 40 minutes.
+The Solve page shows **Next up**: the first unfinished problem of a 151-problem plan (Oct 26 – Dec 20), with a description, two hints and a link. The list lives in `internal/store/problems.json` and is re-applied on every cold start: edit the file to fix wording or add problems, and progress is kept because it's stored in attempts, not in the list. A problem counts as done once any attempt on its link finishes (links are matched however they were copied), or when marked "Done before" (no points). Getting stuck moves it to the redo list, as does a medium that took over 40 minutes.
 
-After finishing a problem you can schedule a revision; due revisions show at the top of the Solve tab and on the calendar in the List tab. Your own problems are added at the bottom of the List tab.
+After finishing a problem you can schedule a revision; due revisions show at the top of the Solve page and on the Calendar page. Your own problems are added at the bottom of the List page.
+
+## Notes
+
+Each problem has one note of up to 10,000 characters, shared by every attempt at it. Write it after finishing a problem, or later from List or History. While you solve a problem again, its note stays behind "Show my note". An attempt logged without a link can't have a note.
+
+## Pages
+
+`/`, `/solve`, `/list`, `/calendar`, `/theory`, `/theory/<lesson>`, `/shop` and `/history`. The router is `web/src/router.tsx`.
+
+## Connect Claude (MCP)
+
+The app has an MCP server at `/mcp`, so Claude can look up your progress, problems, history, notes and revisions. It can also add to a note and schedule revisions. It can't log attempts, change points, or delete or replace notes.
+
+1. Make a token: `openssl rand -hex 32`.
+2. In Vercel, add it as the environment variable `MCP_TOKEN` (Production), then redeploy.
+3. In Claude, open **Customize → Connectors → + Add → Add custom connector**. Enter `https://dsa.bhargavnkrishna.site/mcp`, choose **API key** as the sign-in method, paste the token, and send it as **Authorization: Bearer**.
+4. Ask Claude "what's my next DSA problem?".
+
+Claude connects from Anthropic's servers, so this works only with the deployed site, not `localhost`. Anyone with the token can read your data: to revoke it, change `MCP_TOKEN`, redeploy, then remove the connector and add it again. The tools are in `internal/api/mcp.go`.
 
 ## Environment
 
@@ -48,6 +67,7 @@ After finishing a problem you can schedule a revision; due revisions show at the
 | --- | --- | --- |
 | `APP_PASSWORD` | yes | Your login password |
 | `DATABASE_URL` | yes | Postgres URL; set by the Neon integration (pooled) |
+| `MCP_TOKEN` | no | Turns on the MCP server for Claude; at least 32 characters |
 | `PORT` | no | Set by Vercel; defaults to 8080 |
 
 ## Local development
