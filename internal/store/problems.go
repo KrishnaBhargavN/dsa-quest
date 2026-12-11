@@ -450,8 +450,19 @@ func (s *Store) CreateProblem(ctx context.Context, in ProblemInput, now time.Tim
 	if !in.clean() {
 		return "", ErrBadInput
 	}
-	id := fmt.Sprintf("my-%d", now.UnixMilli())
+	var id string
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		// Claude can add several at once, so step past IDs from the same millisecond.
+		for n := now.UnixMilli(); ; n++ {
+			id = fmt.Sprintf("my-%d", n)
+			var taken bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM problems WHERE id = $1)`, id).Scan(&taken); err != nil {
+				return err
+			}
+			if !taken {
+				break
+			}
+		}
 		list, err := loadProblems(ctx, tx)
 		if err != nil {
 			return err

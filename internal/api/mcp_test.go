@@ -130,7 +130,7 @@ func TestMCPReads(t *testing.T) {
 			writers = append(writers, tool.Name)
 		}
 	}
-	if len(names) != 12 || !slices.Equal(writers, []string{"add_note", "create_theory", "schedule_revision", "update_theory"}) {
+	if len(names) != 13 || !slices.Equal(writers, []string{"add_note", "add_problem", "create_theory", "schedule_revision", "update_theory"}) {
 		t.Errorf("tools = %v, writers = %v", names, writers)
 	}
 
@@ -255,5 +255,87 @@ func TestMCPWritesNeverTouchPoints(t *testing.T) {
 	after := summary(t, c)
 	if after.Balance != before.Balance || after.Week.ActiveCount != before.Week.ActiveCount || len(attempts(t, c)) != 2 {
 		t.Errorf("points %d to %d, active days %d to %d", before.Balance, after.Balance, before.Week.ActiveCount, after.Week.ActiveCount)
+	}
+}
+
+func TestMCPAddProblem(t *testing.T) {
+	c, _, ts := setup(t)
+	login(t, c)
+	before := summary(t, c)
+	sess := mcpConnect(t, ts.URL)
+	type result struct {
+		Added   bool
+		Problem mcpProblem
+	}
+	add := func(args map[string]any) result {
+		t.Helper()
+		var r result
+		call(t, sess, "add_problem", args, false, &r)
+		return r
+	}
+
+	// The test clock stands still, so these also share a millisecond.
+	stitch := map[string]any{"title": "Video Stitching", "url": "https://leetcode.com/problems/video-stitching/",
+		"difficulty": "Medium", "topic": "Greedy", "hints": []string{"Sort by start"}}
+	first := add(stitch)
+	second := add(map[string]any{"title": "Minimum Number of Taps", "url": "https://leetcode.com/problems/minimum-number-of-taps-to-open-to-water-a-garden/", "difficulty": "hard"})
+	if !first.Added || !second.Added || first.Problem.ID == second.Problem.ID || first.Problem.Difficulty != "medium" {
+		t.Fatalf("added %+v and %+v", first, second)
+	}
+	l := problemList(t, c)
+	if n := len(l.Problems); n != 153 || l.Problems[n-2].ID != first.Problem.ID || l.Problems[n-1].ID != second.Problem.ID {
+		t.Errorf("new problems aren't at the end of %d", n)
+	}
+	p := find(l, first.Problem.ID)
+	if !p.Custom || p.Topic != "Greedy" || len(p.Hints) != 1 || p.Status != store.StatusTodo {
+		t.Errorf("saved as %+v", p)
+	}
+	if l.NextID != before.NextUp.ID {
+		t.Errorf("next went from %s to %s", before.NextUp.ID, l.NextID)
+	}
+
+	// Already there: by link however it was copied, or by title without a link.
+	if r := add(map[string]any{"title": "Stitching", "url": "http://www.leetcode.com/problems/Video-Stitching?envType=x", "difficulty": "easy"}); r.Added || r.Problem.ID != first.Problem.ID {
+		t.Errorf("same link = %+v", r)
+	}
+	if r := add(map[string]any{"title": " video stitching ", "difficulty": "easy"}); r.Added || r.Problem.ID != first.Problem.ID {
+		t.Errorf("same title = %+v", r)
+	}
+	// A blind problem that comes back this way still hides its topic.
+	text := call(t, sess, "add_problem", map[string]any{"title": "Rotting Oranges", "url": "https://leetcode.com/problems/rotting-oranges/", "difficulty": "medium", "topic": "Graphs"}, false, nil)
+	if !strings.Contains(text, `"added":false`) || !strings.Contains(text, `"topicHidden":true`) || strings.Contains(text, "Graphs") {
+		t.Errorf("blind duplicate = %s", text)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"blank title":    {"title": " ", "difficulty": "easy"},
+		"bad difficulty": {"title": "X", "difficulty": "brutal"},
+		"script link":    {"title": "X", "difficulty": "easy", "url": "javascript:alert(1)"},
+		"bare link":      {"title": "X", "difficulty": "easy", "url": "leetcode.com/problems/x"},
+		"three hints":    {"title": "X", "difficulty": "easy", "hints": []string{"a", "b", "c"}},
+		"long title":     {"title": strings.Repeat("x", 201), "difficulty": "easy"},
+	} {
+		if text := call(t, sess, "add_problem", args, true, nil); strings.Contains(text, "server") {
+			t.Errorf("%s: unhelpful error %q", name, text)
+		}
+	}
+	if n := len(problemList(t, c).Problems); n != 153 {
+		t.Errorf("%d problems after refused and repeated adds, want 153", n)
+	}
+
+	// What it's for: the new problem can go on a theory page.
+	var page store.TheoryPage
+	call(t, sess, "create_theory", map[string]any{"title": "Greedy reach", "body": "x", "problemIds": []string{first.Problem.ID}}, false, &page)
+	if len(page.Problems) != 1 || page.Problems[0].ID != first.Problem.ID {
+		t.Errorf("linked problems = %+v", page.Problems)
+	}
+
+	r := add(map[string]any{"title": "Whiteboard drill", "difficulty": "easy", "makeNext": true})
+	after := summary(t, c)
+	if !r.Added || after.NextUp.ID != r.Problem.ID {
+		t.Errorf("makeNext: next is %s, want %s", after.NextUp.ID, r.Problem.ID)
+	}
+	if after.Balance != before.Balance || after.Week.ActiveCount != before.Week.ActiveCount || len(attempts(t, c)) != 0 {
+		t.Errorf("adding problems changed points or history: %d to %d", before.Balance, after.Balance)
 	}
 }

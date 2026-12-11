@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 	"dsaquest/internal/store"
 )
 
-// The MCP server lets Claude read this data from a chat, add to notes, schedule
-// revisions, and write theory pages. It is off until SetMCPToken is called.
+// The MCP server lets Claude read this data from a chat, add problems, add to
+// notes, schedule revisions, and write theory pages. It is off until
+// SetMCPToken is called.
 //
 // It deliberately has no tool that starts, finishes or logs an attempt, or buys
 // or claims anything: points have to be earned in the app. Nothing can be
@@ -27,7 +29,8 @@ const mcpInstructions = `DSA Quest is the user's tracker for data structures and
 - Hints are spoilers. Only share them when the user asks for a hint, one at a time.
 - A problem with topicHidden is a blind problem: recognising the topic is part of the exercise. Don't name or imply its topic unless the user asks.
 - A day runs from 4 AM to 4 AM India time. All times you receive are India time.
-- Only add a note or schedule a revision when the user asks for it.
+- Only add a problem, add a note or schedule a revision when the user asks for it.
+- A theory page can only link problems that are on the list. If one is missing, offer to add it with add_problem; don't add it unasked.
 - Theory pages are concept write-ups that span several problems. Bodies are Markdown and are rendered in the app.
 - Only create or update a theory page when the user asks.
 - update_theory needs the version from the last read. On a version conflict, merge your change into the returned content and retry.
@@ -167,6 +170,16 @@ type revisionsArgs struct {
 	To   string `json:"to,omitempty" jsonschema:"last day, YYYY-MM-DD. Default: 3 weeks from now."`
 }
 
+type addProblemArgs struct {
+	Title       string   `json:"title" jsonschema:"the problem's title, without its number, such as Video Stitching"`
+	Difficulty  string   `json:"difficulty" jsonschema:"easy, medium or hard"`
+	URL         string   `json:"url,omitempty" jsonschema:"full link to the problem, such as https://leetcode.com/problems/video-stitching/. Always give it when there is one: it is how solves are matched and duplicates are caught."`
+	Topic       string   `json:"topic,omitempty" jsonschema:"one topic. Reuse a topic name from list_problems where it fits, such as Greedy or DP - linear."`
+	Description string   `json:"description,omitempty" jsonschema:"a short summary of the task in your own words, at most 2,000 characters. Don't give away the approach."`
+	Hints       []string `json:"hints,omitempty" jsonschema:"at most 2, the gentler one first. The app keeps them covered until the user opens them."`
+	MakeNext    bool     `json:"makeNext,omitempty" jsonschema:"true puts it before the user's next problem. Only when the user asks; otherwise it goes to the end of the list."`
+}
+
 type addNoteArgs struct {
 	ProblemID string `json:"problemId,omitempty" jsonschema:"the problem's ID, such as lc-1462"`
 	AttemptID int64  `json:"attemptId,omitempty" jsonschema:"for a problem that isn't on the list: the attemptId from get_history"`
@@ -250,6 +263,11 @@ func (s *Server) mcpServer() *mcp.Server {
 		Name: "list_revisions", Annotations: read("List revisions"),
 		Description: "Revisions on the user's calendar between two days, done or not.",
 	}, s.mcpRevisions)
+	addTool(srv, &mcp.Tool{
+		// Idempotent because a repeat finds the problem already there.
+		Name: "add_problem", Annotations: write("Add a problem", false, true),
+		Description: "Add one problem to the user's practice list, as one of their own. Use only when the user asks. If it is already on the list, nothing changes and the existing problem comes back with added false. It can be edited or removed only in the app, so get the title, link and difficulty right.",
+	}, s.mcpAddProblem)
 	addTool(srv, &mcp.Tool{
 		Name: "add_note", Annotations: write("Add to a note", false, false),
 		Description: "Add text to the end of the user's note on a problem, creating the note if there isn't one. Existing text is never changed. Give problemId or attemptId. Use only when the user asks to save something.",
@@ -393,6 +411,56 @@ func (s *Server) mcpRevisions(ctx context.Context, in revisionsArgs) (any, error
 	return map[string]any{
 		"today": today.Format("2006-01-02"), "from": from.Format("2006-01-02"), "to": to.Format("2006-01-02"), "revisions": revs,
 	}, nil
+}
+
+func (s *Server) mcpAddProblem(ctx context.Context, in addProblemArgs) (any, error) {
+	title, link := strings.TrimSpace(in.Title), strings.TrimSpace(in.URL)
+	diff := strings.ToLower(strings.TrimSpace(in.Difficulty))
+	if title == "" {
+		return nil, usageError("title is empty")
+	}
+	if !game.ValidDifficulty(diff) {
+		return nil, usageError("difficulty must be easy, medium or hard")
+	}
+	if link != "" {
+		if u, err := url.Parse(link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return nil, usageError("url must be a full link starting with https://")
+		}
+	}
+
+	// The link identifies a problem; without one, the title has to.
+	list, err := s.store.Problems(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Problems {
+		p := &list.Problems[i]
+		if (link != "" && game.URLKey(p.URL) == game.URLKey(link)) || (link == "" && strings.EqualFold(p.Title, title)) {
+			return map[string]any{"added": false, "reason": "already on the list", "problem": toMCPProblem(p)}, nil
+		}
+	}
+
+	placement := "end"
+	if in.MakeNext {
+		placement = "next"
+	}
+	id, err := s.store.CreateProblem(ctx, store.ProblemInput{
+		Title: title, URL: link, Difficulty: diff, Topic: in.Topic,
+		Description: in.Description, Hints: in.Hints, Placement: placement,
+	}, s.now())
+	switch {
+	case errors.Is(err, store.ErrBadInput):
+		return nil, usageError("too long. Limits: title 200 characters, url 500, topic 80, description 2,000, and 2 hints")
+	case errors.Is(err, store.ErrDuplicate): // added by someone else since the check above
+		return nil, usageError("that problem is already on the list. Find it with list_problems")
+	case err != nil:
+		return nil, err
+	}
+	p, _, err := s.store.ProblemDetail(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"added": true, "problem": toMCPProblem(p)}, nil
 }
 
 func (s *Server) mcpAddNote(ctx context.Context, in addNoteArgs) (any, error) {

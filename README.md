@@ -60,7 +60,7 @@ The Theory page has two parts. **My pages** are your own write-ups of a pattern 
 
 ## Connect Claude (MCP)
 
-The app has an MCP server at `/mcp`, so Claude can look up your progress, problems, history, notes, revisions and theory pages. It can also add to a note, schedule revisions, and create or update theory pages. It can't log attempts, change points, delete anything, or replace notes.
+The app has an MCP server at `/mcp`, so Claude can look up your progress, problems, history, notes, revisions and theory pages. It can also add problems to your list (at the end unless you ask for next up), add to a note, schedule revisions, and create or update theory pages. It can't log attempts, change points, delete anything, edit problems, or replace notes.
 
 1. Make a token: `openssl rand -hex 32`.
 2. In Vercel, add it as the environment variable `MCP_TOKEN` (Production), then redeploy.
