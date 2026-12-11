@@ -14,12 +14,13 @@ import (
 	"dsaquest/internal/store"
 )
 
-// The MCP server lets Claude read this data from a chat, add to notes and
-// schedule revisions. It is off until SetMCPToken is called.
+// The MCP server lets Claude read this data from a chat, add to notes, schedule
+// revisions, and write theory pages. It is off until SetMCPToken is called.
 //
-// It deliberately has no tool that starts, finishes or logs an attempt, buys
-// or claims anything, or deletes or replaces what he wrote: points have to be
-// earned in the app.
+// It deliberately has no tool that starts, finishes or logs an attempt, or buys
+// or claims anything: points have to be earned in the app. Nothing can be
+// deleted from here either, and a theory page is only replaced by someone who
+// has seen its current version.
 
 const mcpInstructions = `DSA Quest is the user's tracker for data structures and algorithms practice. Solving problems earns points, and points buy rewards.
 - Problem IDs look like "lc-1462". Find them with list_problems before calling a tool that needs one.
@@ -27,6 +28,9 @@ const mcpInstructions = `DSA Quest is the user's tracker for data structures and
 - A problem with topicHidden is a blind problem: recognising the topic is part of the exercise. Don't name or imply its topic unless the user asks.
 - A day runs from 4 AM to 4 AM India time. All times you receive are India time.
 - Only add a note or schedule a revision when the user asks for it.
+- Theory pages are concept write-ups that span several problems. Bodies are Markdown and are rendered in the app.
+- Only create or update a theory page when the user asks.
+- update_theory needs the version from the last read. On a version conflict, merge your change into the returned content and retry.
 - You can't log attempts or change points. The user does that in the app.`
 
 // SetMCPToken turns the MCP server on. Every request must carry this token as
@@ -232,7 +236,7 @@ func (s *Server) mcpServer() *mcp.Server {
 	}, s.mcpListProblems)
 	addTool(srv, &mcp.Tool{
 		Name: "get_problem", Annotations: read("Get a problem"),
-		Description: "Everything about one problem: description, hints (spoilers, share only if asked), the user's own note, and every attempt.",
+		Description: "Everything about one problem: description, hints (spoilers, share only if asked), the user's own note, linked theory pages, and every attempt.",
 	}, s.mcpGetProblem)
 	addTool(srv, &mcp.Tool{
 		Name: "get_history", Annotations: read("Get history"),
@@ -255,6 +259,7 @@ func (s *Server) mcpServer() *mcp.Server {
 		Name: "schedule_revision", Annotations: write("Schedule a revision", true, true),
 		Description: "Put a problem on the user's revision calendar. If it already has an open revision, that one moves to the new day. Use only when the user asks.",
 	}, s.mcpSchedule)
+	s.addTheoryTools(srv, read, write)
 	return srv
 }
 
@@ -334,6 +339,7 @@ func (s *Server) mcpGetProblem(ctx context.Context, in getProblemArgs) (any, err
 		"hints":       p.Hints,
 		"myNote":      p.MyNote,
 		"attempts":    toMCPAttempts(attempts),
+		"theory":      p.Theory,
 	}, nil
 }
 

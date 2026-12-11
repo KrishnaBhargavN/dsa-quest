@@ -68,12 +68,32 @@ export interface Problem {
   firstOfTopic: boolean
   /** What he wrote about it; `note` above is the list's own remark. */
   myNote: string
+  /** His theory pages linked to it; empty while a blind topic is hidden. */
+  theory: { id: string; title: string }[]
 }
 
 /** Which problem a note is for: a list problem, or whatever an attempt was on. */
 export type NoteTarget = { problemId: string } | { attemptId: number }
 /** Longest note, as on the server. */
 export const MAX_NOTE = 10_000
+
+/** A theory page he or Claude wrote, as opposed to a built-in lesson. */
+export interface TheoryMeta { id: string; title: string; topic: string | null; problemIds: string[]; updatedAt: string }
+export interface TheoryPage {
+  id: string
+  title: string
+  topic: string | null
+  body: string
+  problems: { id: string; title: string; status: Status }[]
+  /** Goes up by one on every save. */
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+export interface TheoryInput { title: string; topic: string; body: string; problemIds: string[] }
+/** Longest title and body, as on the server. */
+export const MAX_THEORY_TITLE = 120
+export const MAX_THEORY_BODY = 50_000
 
 export interface LessonMeta { id: string; title: string; group: string; order: number; topics: string[]; minutes: number; summary: string }
 export interface Lesson extends LessonMeta { body: string }
@@ -115,8 +135,11 @@ export type StartBody = { problemId?: string; url?: string; title?: string; diff
 export interface Redemption { at: string; name: string; spent: number; reason: string }
 export interface WeekStat { weekStart: string; solved: number; medianMinutes: number | null }
 
+/** What some refusals send along: the text or page as it is on the server now. */
+type ErrorData = { current?: string; currentPage?: TheoryPage }
+
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public data?: { current?: string }) {
+  constructor(public status: number, message: string, public data?: ErrorData) {
     super(message)
   }
 }
@@ -139,7 +162,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     const msg = (data as { error?: string } | null)?.error ?? `Request failed (${res.status})`
-    throw new ApiError(res.status, msg, (data as { current?: string } | null) ?? undefined)
+    throw new ApiError(res.status, msg, (data as ErrorData | null) ?? undefined)
   }
   return data as T
 }
@@ -177,6 +200,12 @@ export const api = {
   scheduleRevision: (r: RevisionInput) => call<Revision>('POST', '/api/revisions', r),
   moveRevision: (id: number, due: string) => call<{ ok: boolean }>('PUT', `/api/revisions/${id}`, { due }),
   revisionDone: (id: number) => call<{ ok: boolean }>('POST', `/api/revisions/${id}/done`),
+  theoryPages: (search = '') => call<TheoryMeta[]>('GET', `/api/theory?search=${encodeURIComponent(search)}`),
+  theoryPage: (id: string) => call<TheoryPage>('GET', `/api/theory/${id}`),
+  createTheory: (p: TheoryInput) => call<TheoryPage>('POST', '/api/theory', p),
+  /** version is the one the edit started from; the server refuses (409) if the page has changed since. */
+  updateTheory: (id: string, p: TheoryInput & { version: number }) => call<TheoryPage>('PUT', `/api/theory/${id}`, p),
+  deleteTheory: (id: string) => call<{ ok: boolean }>('DELETE', `/api/theory/${id}`),
   lessons: () => call<LessonMeta[]>('GET', '/api/lessons'),
   lesson: (id: string) => call<Lesson>('GET', `/api/lessons/${id}`),
   deleteRevision: (id: number) => call<{ ok: boolean }>('DELETE', `/api/revisions/${id}`),

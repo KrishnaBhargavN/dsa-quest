@@ -72,6 +72,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/revisions/{id}", s.authed(s.deleteRevision))
 	api.HandleFunc("GET /api/lessons", s.authed(s.lessonIndex))
 	api.HandleFunc("GET /api/lessons/{id}", s.authed(s.lesson))
+	api.HandleFunc("GET /api/theory", s.authed(s.theoryPages))
+	api.HandleFunc("POST /api/theory", s.authed(s.createTheory))
+	api.HandleFunc("GET /api/theory/{id}", s.authed(s.theoryPage))
+	api.HandleFunc("PUT /api/theory/{id}", s.authed(s.updateTheory))
+	api.HandleFunc("DELETE /api/theory/{id}", s.authed(s.deleteTheory))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -157,7 +162,13 @@ func pathID(r *http.Request) (int64, bool) {
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
+	var badPage store.TheoryInputError
+	var pageExists store.TheoryExistsError
 	switch {
+	case errors.As(err, &badPage):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.As(err, &pageExists):
+		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrBadInput), errors.Is(err, store.ErrNoteTooLong), errors.Is(err, store.ErrNoNoteTarget):

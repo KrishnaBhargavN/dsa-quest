@@ -46,20 +46,28 @@ After finishing a problem you can schedule a revision; due revisions show at the
 
 Each problem has one note of up to 10,000 characters, shared by every attempt at it. Write it after finishing a problem, or later from List or History. While you solve a problem again, its note stays behind "Show my note". An attempt logged without a link can't have a note.
 
+## Theory pages
+
+The Theory page has two parts. **My pages** are your own write-ups of a pattern that spans several problems: Markdown, up to 50,000 characters, with a topic and linked problems. A linked problem shows them under "Related theory". **Lessons** are built in, from `internal/lessons`.
+
+- A blind problem can't be linked while its topic is hidden, because the link would give the topic away. If its topic gets hidden again (Undo done before), its links disappear until it's revealed.
+- Every save raises the page's version. A save that started from an older version is refused, so an edit made elsewhere is never lost silently.
+- Raw HTML in a page is shown as text, and images as links.
+
 ## Pages
 
-`/`, `/solve`, `/list`, `/calendar`, `/theory`, `/theory/<lesson>`, `/shop` and `/history`. The router is `web/src/router.tsx`.
+`/`, `/solve`, `/list`, `/list/<problem>`, `/calendar`, `/theory`, `/theory/<lesson>`, `/theory/new`, `/theory/pages/<page>`, `/shop` and `/history`. The router is `web/src/router.tsx`.
 
 ## Connect Claude (MCP)
 
-The app has an MCP server at `/mcp`, so Claude can look up your progress, problems, history, notes and revisions. It can also add to a note and schedule revisions. It can't log attempts, change points, or delete or replace notes.
+The app has an MCP server at `/mcp`, so Claude can look up your progress, problems, history, notes, revisions and theory pages. It can also add to a note, schedule revisions, and create or update theory pages. It can't log attempts, change points, delete anything, or replace notes.
 
 1. Make a token: `openssl rand -hex 32`.
 2. In Vercel, add it as the environment variable `MCP_TOKEN` (Production), then redeploy.
 3. In Claude, open **Customize → Connectors → + Add → Add custom connector**. Enter `https://dsa.bhargavnkrishna.site/mcp`, choose **API key** as the sign-in method, paste the token, and send it as **Authorization: Bearer**.
 4. Ask Claude "what's my next DSA problem?".
 
-Claude connects from Anthropic's servers, so this works only with the deployed site, not `localhost`. Anyone with the token can read your data: to revoke it, change `MCP_TOKEN`, redeploy, then remove the connector and add it again. The tools are in `internal/api/mcp.go`.
+Claude connects from Anthropic's servers, so this works only with the deployed site, not `localhost`. Anyone with the token can read your data: to revoke it, change `MCP_TOKEN`, redeploy, then remove the connector and add it again. The tools are in `internal/api/mcp.go` and `internal/api/mcp_theory.go`.
 
 ## Environment
 

@@ -53,6 +53,9 @@ type Problem struct {
 	FirstOfTopic bool `json:"firstOfTopic"`
 	// MyNote is what he wrote about it. Note, above, is the list's own remark.
 	MyNote string `json:"myNote"`
+	// Theory lists his theory pages linked to this problem; empty while the
+	// topic is hidden, since a linked page would give it away.
+	Theory []TheoryRef `json:"theory"`
 	urlKey string
 }
 
@@ -253,6 +256,11 @@ func loadProblems(ctx context.Context, q queryer) (*ProblemList, error) {
 		return nil, err
 	}
 
+	theory, err := theoryByProblem(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
 	topicStarted := map[string]bool{}
 	for i := range list.Problems {
 		p := &list.Problems[i]
@@ -277,8 +285,12 @@ func loadProblems(ctx context.Context, q queryer) (*ProblemList, error) {
 		if p.Status != StatusTodo && p.Topic != "" {
 			topicStarted[p.Topic] = true
 		}
-		if p.Blind && p.Status == StatusTodo {
+		if p.topicHidden() {
 			p.Topic = ""
+		}
+		p.Theory = []TheoryRef{}
+		if t := theory[p.ID]; t != nil && !p.topicHidden() {
+			p.Theory = t
 		}
 		p.LessonID = lessons.ForTopic(p.Topic)
 		if p.Status == StatusTodo {

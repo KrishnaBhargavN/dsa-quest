@@ -52,9 +52,8 @@ export function LessonView({ id, close }: { id: string; close: () => void }) {
 }
 
 /** Every lesson, grouped. */
-export function TheoryPage() {
-  const index = useContext(LessonsContext)
-  if (index.length === 0) return <p className="muted">Loading the lessons</p>
+export function LessonIndex({ lessons: index }: { lessons: LessonMeta[] }) {
+  if (index.length === 0) return null
   const groups: { name: string; items: LessonMeta[] }[] = []
   for (const l of index) {
     const g = groups.find(x => x.name === l.group)
@@ -62,13 +61,13 @@ export function TheoryPage() {
     else groups.push({ name: l.group, items: [l] })
   }
   return (
-    <div className="stack-lg">
+    <section className="stack" aria-label="Lessons">
       <div className="shop-head">
-        <h2 className="section-title">Theory</h2>
-        <span className="muted small">{index.length} lessons</span>
+        <h2 className="section-title">Lessons</h2>
+        <span className="muted small">{index.length} built in</span>
       </div>
       {groups.map(g => (
-        <section key={g.name} className="stack-sm">
+        <div key={g.name} className="stack-sm">
           <h3 className="topic">{g.name}</h3>
           <ul className="picks">
             {g.items.map(l => (
@@ -80,8 +79,8 @@ export function TheoryPage() {
               </li>
             ))}
           </ul>
-        </section>
+        </div>
       ))}
-    </div>
+    </section>
   )
 }

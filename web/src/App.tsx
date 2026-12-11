@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, ApiError, type LessonMeta, type StartBody, type Summary } from './api'
-import { LessonsContext, LessonView, TheoryPage } from './lessons'
+import { LessonsContext, LessonView } from './lessons'
 import { HistoryPage } from './pages/history'
 import { HomePage } from './pages/home'
 import { ShopPage } from './pages/shop'
 import { SolvePage } from './pages/solve'
-import { CalendarPage, ListPage } from './problems'
+import { TheoryEditor, TheoryPage, TheoryView } from './pages/theory'
+import { CalendarPage, ListPage, ProblemPage } from './problems'
 import { goBack, Link, navigate, savedScroll, usePath } from './router'
 import { errText, type Toast } from './ui'
 
@@ -22,6 +23,18 @@ const TABS = ['/', '/solve', '/list', '/shop', '/history']
 /** Pages that live under the List tab, with links between them. */
 const LIST_PAGES = ['/list', '/calendar', '/theory']
 
+/** A page about one thing. It opens over the page it was reached from, its base if opened directly. */
+type Detail = { kind: 'problem' | 'theory' | 'theory-edit'; id: string | null; base: string }
+
+function detailAt(path: string): Detail | null {
+  if (path === '/theory/new') return { kind: 'theory-edit', id: null, base: '/theory' }
+  const problem = /^\/list\/([^/]+)$/.exec(path)
+  if (problem) return { kind: 'problem', id: problem[1], base: '/list' }
+  const theory = /^\/theory\/pages\/([^/]+)(\/edit)?$/.exec(path)
+  if (theory) return { kind: theory[2] ? 'theory-edit' : 'theory', id: theory[1], base: '/theory' }
+  return null
+}
+
 export default function App() {
   const [auth, setAuth] = useState<'checking' | 'out' | 'in'>('checking')
   const [fatal, setFatal] = useState('')
@@ -31,13 +44,18 @@ export default function App() {
   const [lessonIndex, setLessonIndex] = useState<LessonMeta[]>([])
 
   const path = usePath()
-  const lessonId = /^\/theory\/([^/]+)$/.exec(path)?.[1] ?? null
-  const known = lessonId !== null || path in PAGES
+  const detail = detailAt(path)
+  const lessonId = detail ? null : /^\/theory\/([^/]+)$/.exec(path)?.[1] ?? null
+  const known = lessonId !== null || detail !== null || path in PAGES
 
-  // A lesson covers the page it was opened from. That page stays mounted but
-  // hidden, so going back finds it just as it was.
-  const [page, setPage] = useState(lessonId ? '/theory' : path)
-  if (known && !lessonId && page !== path) setPage(path)
+  // A lesson or detail page covers the page it was opened from. That page stays
+  // mounted but hidden, so going back finds it just as it was.
+  const [page, setPage] = useState(detail?.base ?? (lessonId ? '/theory' : path))
+  if (path in PAGES && page !== path) setPage(path)
+
+  // Goes up when a detail page changes something the page under it shows.
+  const [stamp, setStamp] = useState(0)
+  const changed = useCallback(() => setStamp(n => n + 1), [])
 
   useEffect(() => {
     if (!known) navigate('/', true)
@@ -45,6 +63,7 @@ export default function App() {
 
   const title = lessonId ? lessonIndex.find(l => l.id === lessonId)?.title : PAGES[path]
   useEffect(() => {
+    if (detailAt(path)) return // these name themselves once loaded
     document.title = title && path !== '/' ? `${title} · DSA Quest` : 'DSA Quest'
   }, [title, path])
 
@@ -114,29 +133,32 @@ export default function App() {
   return (
     <LessonsContext.Provider value={lessonIndex}>
     {lessonId && <LessonView key={lessonId} id={lessonId} close={() => goBack('/theory')} />}
-    <div className="app" hidden={lessonId !== null}>
+    <div className={`app ${detail?.kind ?? ''}`} hidden={lessonId !== null}>
       <header className="topbar">
         <Link className="wordmark" to="/">DSA Quest</Link>
         <button className="link" onClick={async () => { await api.logout(); setAuth('out') }}>Log out</button>
       </header>
       <main className="screen">
-        {LIST_PAGES.includes(page) && (
+        {!detail && LIST_PAGES.includes(page) && (
           <nav className="subnav" aria-label="List pages">
             {LIST_PAGES.map(p => (
               <Link key={p} to={p} className={page === p ? 'on' : ''} aria-current={page === p ? 'page' : undefined}>{PAGES[p]}</Link>
             ))}
           </nav>
         )}
-        {!summary ? <p className="muted">Loading</p> : (
-          <>
+        {detail?.kind === 'problem' && <ProblemPage key={path} id={detail.id!} startProblem={startProblem} changed={changed} toast={showToast} />}
+        {detail?.kind === 'theory' && <TheoryView key={path} id={detail.id!} />}
+        {detail?.kind === 'theory-edit' && <TheoryEditor key={path} id={detail.id} changed={changed} toast={showToast} />}
+        {!summary ? !detail && <p className="muted">Loading</p> : (
+          <div hidden={detail !== null}>
             {page === '/' && <HomePage {...props} />}
             {page === '/solve' && <SolvePage {...props} />}
-            {page === '/list' && <ListPage startProblem={startProblem} toast={showToast} />}
+            {page === '/list' && <ListPage stamp={stamp} startProblem={startProblem} toast={showToast} />}
             {page === '/calendar' && <CalendarPage startProblem={startProblem} toast={showToast} />}
-            {page === '/theory' && <TheoryPage />}
+            {page === '/theory' && <TheoryPage stamp={stamp} toast={showToast} />}
             {page === '/shop' && <ShopPage {...props} />}
             {page === '/history' && <HistoryPage toast={showToast} />}
-          </>
+          </div>
         )}
       </main>
       {toast && (

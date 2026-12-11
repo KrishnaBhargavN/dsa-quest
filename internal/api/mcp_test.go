@@ -130,7 +130,7 @@ func TestMCPReads(t *testing.T) {
 			writers = append(writers, tool.Name)
 		}
 	}
-	if len(names) != 8 || !slices.Equal(writers, []string{"add_note", "schedule_revision"}) {
+	if len(names) != 12 || !slices.Equal(writers, []string{"add_note", "create_theory", "schedule_revision", "update_theory"}) {
 		t.Errorf("tools = %v, writers = %v", names, writers)
 	}
 

@@ -109,3 +109,24 @@ CREATE TABLE IF NOT EXISTS problem_notes (
   body        TEXT NOT NULL,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Theory pages: his own write-ups of a concept that spans several problems.
+-- (The built-in lessons are Markdown files in internal/lessons, not rows.)
+-- version goes up by one on every save, to catch conflicting edits.
+CREATE TABLE IF NOT EXISTS theory_pages (
+  id          TEXT PRIMARY KEY,
+  title       TEXT NOT NULL,
+  topic       TEXT,
+  body        TEXT NOT NULL,
+  version     INT NOT NULL DEFAULT 1,
+  created_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS theory_problems (
+  page_id     TEXT NOT NULL REFERENCES theory_pages(id) ON DELETE CASCADE,
+  problem_id  TEXT NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+  ord         INT NOT NULL,
+  PRIMARY KEY (page_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS theory_problems_problem_idx ON theory_problems (problem_id);

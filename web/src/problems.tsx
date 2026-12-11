@@ -5,7 +5,7 @@ import {
 } from './api'
 import { LessonLink } from './lessons'
 import { hasDraft, HiddenNote, NoteEditor } from './notes'
-import { Link } from './router'
+import { goBack, Link } from './router'
 import { addDays, cap, DifficultyPicker, errText, fmtDay, isoDay, localToday, parseDay, type Toast } from './ui'
 
 type ToastFn = (t: Toast) => void
@@ -21,6 +21,11 @@ const MARKS: Record<Status, { mark: string; label: string }> = {
   solved: { mark: '✓', label: 'Solved' },
   stuck: { mark: '!', label: 'Got stuck' },
   before: { mark: '–', label: 'Done before' },
+}
+
+export function StatusMark({ status }: { status: Status }) {
+  const m = MARKS[status]
+  return <span className={`mark ${status}`} role="img" title={m.label} aria-label={m.label}>{m.mark}</span>
 }
 
 /** Something a revision can be scheduled for. */
@@ -249,7 +254,8 @@ export function RevisePrompt({ target, done, toast, inline }: {
 
 // ---------------------------------------------------------------- list page
 
-export function ListPage({ startProblem, toast }: { startProblem: (b: StartBody) => Promise<void>; toast: ToastFn }) {
+/** stamp changes when something on another page changed the list. */
+export function ListPage({ stamp, startProblem, toast }: { stamp: number; startProblem: (b: StartBody) => Promise<void>; toast: ToastFn }) {
   const [list, setList] = useState<ProblemList | null>(null)
   const [version, setVersion] = useState(0)
   const [adding, setAdding] = useState(false)
@@ -262,7 +268,7 @@ export function ListPage({ startProblem, toast }: { startProblem: (b: StartBody)
     }
   }, [toast])
 
-  useEffect(() => { void load() }, [load, version])
+  useEffect(() => { void load() }, [load, version, stamp])
   const changed = () => setVersion(v => v + 1)
 
   if (!list) return <p className="muted">Loading the list</p>
@@ -356,11 +362,36 @@ function ProblemRows({ problems, ...rest }: { problems: Problem[] } & RowProps) 
   )
 }
 
-function ProblemRow({ p, nextId, startProblem, changed, toast }: { p: Problem } & RowProps) {
+function ProblemRow({ p, nextId, ...rest }: { p: Problem } & RowProps) {
   const [open, setOpen] = useState(() => hasDraft({ problemId: p.id }))
+  return (
+    <li className="prow">
+      <button className="prow-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <StatusMark status={p.status} />
+        <span className="prow-title">
+          {p.title}
+          {p.id === nextId && <span className="tag">Next</span>}
+          {p.revisionDue && <span className="tag soft">Revise {fmtDay(p.revisionDue)}</span>}
+          {p.myNote && <span className="tag soft">Note</span>}
+        </span>
+        <span className={`diff ${p.difficulty}`}>{cap(p.difficulty)}</span>
+      </button>
+      {open && <div className="prow-body"><ProblemDetails p={p} {...rest} /></div>}
+    </li>
+  )
+}
+
+/** Everything about a problem and what he can do with it, in a list row or on its own page. */
+function ProblemDetails({ p, startProblem, changed, removed, toast }: {
+  p: Problem
+  startProblem: (b: StartBody) => Promise<void>
+  changed: () => void
+  /** Called instead of changed when the problem leaves the list. */
+  removed?: () => void
+  toast: ToastFn
+}) {
   const [mode, setMode] = useState<'view' | 'edit' | 'revise'>('view')
   const [busy, setBusy] = useState(false)
-  const m = MARKS[p.status]
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -373,49 +404,81 @@ function ProblemRow({ p, nextId, startProblem, changed, toast }: { p: Problem } 
     }
   }
 
+  if (mode === 'edit') {
+    return <ProblemEditor existing={p} done={saved => { setMode('view'); if (saved) changed() }} toast={toast} />
+  }
+  if (mode === 'revise') {
+    return (
+      <RevisePrompt inline target={{ problemId: p.id, url: p.url, title: p.title, difficulty: p.difficulty }}
+        done={scheduled => { setMode('view'); if (scheduled) changed() }} toast={toast} />
+    )
+  }
   return (
-    <li className="prow">
-      <button className="prow-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <span className={`mark ${p.status}`} title={m.label} aria-label={m.label}>{m.mark}</span>
-        <span className="prow-title">
-          {p.title}
-          {p.id === nextId && <span className="tag">Next</span>}
-          {p.revisionDue && <span className="tag soft">Revise {fmtDay(p.revisionDue)}</span>}
-          {p.myNote && <span className="tag soft">Note</span>}
-        </span>
-        <span className={`diff ${p.difficulty}`}>{cap(p.difficulty)}</span>
-      </button>
-      {open && mode === 'edit' && (
-        <ProblemEditor existing={p} done={saved => { setMode('view'); if (saved) changed() }} toast={toast} />
+    <div className="stack">
+      {p.url && <a className="small" href={p.url} target="_blank" rel="noreferrer">Open the problem</a>}
+      <ProblemBody p={p} />
+      {p.theory.length > 0 && (
+        <section className="stack-sm" aria-label="Related theory">
+          <h3 className="topic">Related theory</h3>
+          {p.theory.map(t => <Link key={t.id} className="lesson-link" to={`/theory/pages/${t.id}`}>{t.title}</Link>)}
+        </section>
       )}
-      {open && mode === 'revise' && (
-        <RevisePrompt inline target={{ problemId: p.id, url: p.url, title: p.title, difficulty: p.difficulty }}
-          done={scheduled => { setMode('view'); if (scheduled) changed() }} toast={toast} />
-      )}
-      {open && mode === 'view' && (
-        <div className="prow-body stack">
-          {p.url && <a className="small" href={p.url} target="_blank" rel="noreferrer">Open the problem</a>}
-          <ProblemBody p={p} />
-          <NoteEditor target={{ problemId: p.id }} note={p.myNote} toast={toast} saved={changed} />
-          <div className="btn-row">
-            <button className="btn small primary" disabled={busy} onClick={() => act(() => startProblem({ problemId: p.id }))}>Start timer</button>
-            {(p.status === 'todo' || p.status === 'before') && (
-              <button className="btn small" disabled={busy} onClick={() => act(async () => {
-                await api.doneBefore(p.id, p.status === 'todo')
-                changed()
-              })}>{p.status === 'todo' ? 'Done before' : 'Undo done before'}</button>
-            )}
-            <button className="btn small" disabled={busy} onClick={() => setMode('revise')}>Revise later</button>
-            {p.custom && <button className="btn small" disabled={busy} onClick={() => setMode('edit')}>Edit</button>}
-          </div>
-          <button className="link danger small" disabled={busy} onClick={() => act(async () => {
-            if (!confirm(`Remove "${p.title}" from your list? Its history stays.`)) return
-            await api.removeProblem(p.id)
+      <NoteEditor target={{ problemId: p.id }} note={p.myNote} toast={toast} saved={changed} />
+      <div className="btn-row">
+        <button className="btn small primary" disabled={busy} onClick={() => act(() => startProblem({ problemId: p.id }))}>Start timer</button>
+        {(p.status === 'todo' || p.status === 'before') && (
+          <button className="btn small" disabled={busy} onClick={() => act(async () => {
+            await api.doneBefore(p.id, p.status === 'todo')
             changed()
-          })}>Remove from list</button>
-        </div>
+          })}>{p.status === 'todo' ? 'Done before' : 'Undo done before'}</button>
+        )}
+        <button className="btn small" disabled={busy} onClick={() => setMode('revise')}>Revise later</button>
+        {p.custom && <button className="btn small" disabled={busy} onClick={() => setMode('edit')}>Edit</button>}
+      </div>
+      <button className="link danger small" disabled={busy} onClick={() => act(async () => {
+        if (!confirm(`Remove "${p.title}" from your list? Its history stays.`)) return
+        await api.removeProblem(p.id)
+        ;(removed ?? changed)()
+      })}>Remove from list</button>
+    </div>
+  )
+}
+
+/** One problem at /list/<id>. changed tells the list behind it to reload. */
+export function ProblemPage({ id, startProblem, changed, toast }: {
+  id: string
+  startProblem: (b: StartBody) => Promise<void>
+  changed: () => void
+  toast: ToastFn
+}) {
+  const [p, setP] = useState<Problem | null>(null)
+  const [err, setErr] = useState('')
+  const load = useCallback(async () => {
+    try {
+      const found = (await api.problems()).problems.find(x => x.id === id)
+      if (found) setP(found)
+      else setErr("This problem isn't on your list.")
+    } catch (e) {
+      setErr(errText(e))
+    }
+  }, [id])
+  useEffect(() => { void load() }, [load])
+  useEffect(() => { if (p) document.title = `${p.title} · DSA Quest` }, [p])
+  return (
+    <div className="stack">
+      <div className="detail-bar"><button className="btn small" onClick={() => goBack('/list')}>‹ Back</button></div>
+      {err && <p className="error">{err}</p>}
+      {!p && !err && <p className="muted">Loading</p>}
+      {p && !err && (
+        <>
+          <ProblemHead p={p} />
+          <p className="status-line small"><StatusMark status={p.status} />{MARKS[p.status].label}</p>
+          <ProblemDetails p={p} startProblem={startProblem} toast={toast}
+            changed={() => { void load(); changed() }}
+            removed={() => { changed(); goBack('/list') }} />
+        </>
       )}
-    </li>
+    </div>
   )
 }
 
